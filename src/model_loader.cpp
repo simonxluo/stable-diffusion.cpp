@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <cinttypes>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdlib>
 #include <filesystem>
@@ -1271,9 +1272,11 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
         std::atomic<bool> failed(false);
         std::vector<std::thread> workers;
         std::mutex backend_tensor_set_mutex;
+        std::mutex progress_mutex;
+        std::condition_variable progress_changed;
 
         for (int i = 0; i < n_threads; ++i) {
-            workers.emplace_back([&, file_path, is_zip]() {
+            auto load = [&, file_path, is_zip]() {
                 std::ifstream file;
                 zip_t* zip = nullptr;
                 if (is_zip) {
@@ -1476,6 +1479,14 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
                 if (zip != nullptr) {
                     zip_close(zip);
                 }
+            };
+            workers.emplace_back([&, load = std::move(load)] {
+                load();
+                if (log_progress) {
+                    // A worker exits only after all tensors have been claimed or a load failed.
+                    std::lock_guard<std::mutex> lock(progress_mutex);
+                    progress_changed.notify_one();
+                }
             });
         }
 
@@ -1490,7 +1501,10 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
                                   static_cast<int>(total_tensors_to_process),
                                   bytes_processed.load(),
                                   elapsed_seconds);
-            std::this_thread::sleep_for(std::chrono::milliseconds(total_tensors_to_process <= 4 ? 10 : 200));
+            std::unique_lock<std::mutex> lock(progress_mutex);
+            progress_changed.wait_for(lock, std::chrono::milliseconds(total_tensors_to_process <= 4 ? 10 : 200), [&] {
+                return tensor_idx.load() >= tensors_to_process.size() || failed;
+            });
         }
 
         for (auto& w : workers) {

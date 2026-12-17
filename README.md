@@ -4,6 +4,13 @@
 
 # stable-diffusion.cpp
 
+> **Apple M2 Pro and M4 Pro fork** · [Build, run and compare on macOS](docs/guides/apple-silicon.md)
+>
+> This fork of [leejet/stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
+> adds chip-specific build presets, a tiled Metal kernel for 3×3 convolutions
+> and a change to reduce model loading delays. M4 Pro has been tested on hardware.
+> The M2 Pro build still needs measurements on an M2 Pro.
+
 <div align="center">
 <a href="https://trendshift.io/repositories/9714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/9714" alt="leejet%2Fstable-diffusion.cpp | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 </div>

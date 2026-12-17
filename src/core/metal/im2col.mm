@@ -25,14 +25,16 @@ namespace sd_metal_im2col {
     static_assert(sizeof(SDMetalIm2colArgs) == 72, "im2col argument layout mismatch");
 
     struct Kernels {
-        id<MTLComputePipelineState> f32 = nil;
-        id<MTLComputePipelineState> f16 = nil;
-        ggml_ext_metal_buffer_fn buffer = nullptr;
-        ggml_ext_metal_submit_fn submit = nullptr;
+        id<MTLComputePipelineState> f32     = nil;
+        id<MTLComputePipelineState> f16     = nil;
+        id<MTLComputePipelineState> f16_3x3 = nil;
+        ggml_ext_metal_buffer_fn buffer     = nullptr;
+        ggml_ext_metal_submit_fn submit     = nullptr;
 
         ~Kernels() {
             [f32 release];
             [f16 release];
+            [f16_3x3 release];
         }
     };
 
@@ -99,6 +101,12 @@ namespace sd_metal_im2col {
         args.row               = uint32_t(node->ne[1] * input->ne[2]);
 
         id<MTLComputePipelineState> pipeline = node->type == GGML_TYPE_F16 ? e.kernels->f16 : e.kernels->f32;
+        if (e.kernels->f16_3x3 && node->type == GGML_TYPE_F16 &&
+            args.KW == 3 && args.KH == 3 && args.s0 == 1 && args.s1 == 1 &&
+            args.p0 == 1 && args.p1 == 1 && args.d0 == 1 && args.d1 == 1 &&
+            args.IC >= 64 && args.IC % 16 == 0 && args.OW % 16 == 0) {
+            pipeline = e.kernels->f16_3x3;
+        }
         const NSUInteger threads             = std::min<NSUInteger>(256, pipeline.maxTotalThreadsPerThreadgroup);
         id<MTLCommandBuffer> command         = (id<MTLCommandBuffer>)command_buffer;
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
@@ -152,6 +160,10 @@ void sd_ggml_register_metal_im2col(ggml_backend_dev_t device) {
         };
         kernels->f32 = pipeline(@"sd_im2col_f32");
         kernels->f16 = pipeline(@"sd_im2col_f16");
+        if (([metal.name isEqualToString:@"Apple M2 Pro"] || [metal.name isEqualToString:@"Apple M4 Pro"]) &&
+            !std::getenv("SD_METAL_IM2COL_3X3_DISABLE")) {
+            kernels->f16_3x3 = pipeline(@"sd_im2col_f16_3x3");
+        }
         [library release];
         if (!kernels->f32 || !kernels->f16) {
             NSLog(@"sd.cpp Metal im2col pipeline unavailable: %@", error);

@@ -27,6 +27,7 @@ For the project overview and supported models, see the [project README](../READM
 
 ## Devices and performance
 
+- [Apple M2 Pro and M4 Pro](guides/apple-silicon.md)
 - [Backend selection and device placement](guides/backend.md)
 - [Performance and memory usage](guides/performance.md)
 - [Inference caching](guides/caching.md)

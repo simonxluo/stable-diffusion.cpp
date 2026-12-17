@@ -15,9 +15,9 @@ struct SDMetalIm2colArgs {
 // GGML_OP_IM2COL for 2D convolutions. ggml's kernel_im2col gives each (channel, output pixel) its own
 // threadgroup of KH * KW threads when the batch is 1, which leaves most of each SIMD group idle. Here
 // one thread copies the KH x KW window of one channel for one output pixel, and consecutive threads
-// take consecutive channels, then pixels, so together they write the output in order.
+// take consecutive channels within each group of pixels.
 // The values and the zero padding are the same as kernel_im2col's.
-template <typename T>
+template <typename T, bool tiled>
 kernel void sd_im2col(
     constant SDMetalIm2colArgs& args [[buffer(0)]],
     device const char* src [[buffer(1)]],
@@ -29,37 +29,58 @@ kernel void sd_im2col(
     if (u >= args.row) {
         return;
     }
-    const int ow = int(u / uint(args.IC));
-    const int ic = int(u - uint(ow) * uint(args.IC));
+    // A 16x16 tile keeps adjacent windows of the same input planes in the same
+    // threadgroup, while each half SIMD group still writes consecutive channels.
+    uint column = u;
+    int ow, ic;
+    if (tiled) {
+        const uint tile          = u / 256;
+        const uint channel_tiles = uint(args.IC) / 16;
+        ow                       = int((tile / channel_tiles) * 16 + (u / 16) % 16);
+        ic                       = int((tile % channel_tiles) * 16 + u % 16);
+        column                   = uint(ow) * uint(args.IC) + uint(ic);
+    } else {
+        ow = int(u / uint(args.IC));
+        ic = int(u - uint(ow) * uint(args.IC));
+    }
     const int oh = int(tgpig.y);
     const int n  = int(tgpig.z);
 
-    const int KHW             = args.KH * args.KW;
-    device T* out             = dst + (uint64_t(n * args.OH + oh) * args.row + u) * uint64_t(KHW);
+    const int KH              = tiled ? 3 : args.KH;
+    const int KW              = tiled ? 3 : args.KW;
+    const int KHW             = KH * KW;
+    device T* out             = dst + (uint64_t(n * args.OH + oh) * args.row + column) * uint64_t(KHW);
     device const float* plane = (device const float*)(src + uint64_t(n) * args.nb3 + uint64_t(ic) * args.nb2);
 
-    for (int kh = 0; kh < args.KH; ++kh) {
-        const int ih      = oh * args.s1 + kh * args.d1 - args.p1;
+    for (int kh = 0; kh < KH; ++kh) {
+        const int ih      = tiled ? oh + kh - 1 : oh * args.s1 + kh * args.d1 - args.p1;
         const bool row_ok = ih >= 0 && ih < args.IH;
-        for (int kw = 0; kw < args.KW; ++kw) {
-            const int iw = ow * args.s0 + kw * args.d0 - args.p0;
+        for (int kw = 0; kw < KW; ++kw) {
+            const int iw = tiled ? ow + kw - 1 : ow * args.s0 + kw * args.d0 - args.p0;
             float value  = 0.0f;
             if (row_ok && iw >= 0 && iw < args.IW) {
                 value = plane[int64_t(ih) * args.IW + iw];
             }
-            out[kh * args.KW + kw] = T(value);
+            out[kh * KW + kw] = T(value);
         }
     }
 }
 
-template [[host_name("sd_im2col_f32")]] kernel void sd_im2col<float>(
+template [[host_name("sd_im2col_f32")]] kernel void sd_im2col<float, false>(
     constant SDMetalIm2colArgs&,
     device const char*,
     device float*,
     uint3,
     uint,
     uint3);
-template [[host_name("sd_im2col_f16")]] kernel void sd_im2col<half>(
+template [[host_name("sd_im2col_f16")]] kernel void sd_im2col<half, false>(
+    constant SDMetalIm2colArgs&,
+    device const char*,
+    device half*,
+    uint3,
+    uint,
+    uint3);
+template [[host_name("sd_im2col_f16_3x3")]] kernel void sd_im2col<half, true>(
     constant SDMetalIm2colArgs&,
     device const char*,
     device half*,

@@ -1,0 +1,43 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "apple-metal",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "SD_METAL": "ON",
+        "GGML_METAL_EMBED_LIBRARY": "ON",
+        "GGML_NATIVE": "OFF",
+        "SD_BUILD_SHARED_LIBS": "ON",
+        "SD_SERVER_BUILD_FRONTEND": "OFF"
+      }
+    },
+    {
+      "name": "m2-pro",
+      "inherits": "apple-metal",
+      "displayName": "Apple M2 Pro (Metal)",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS": "-mcpu=apple-m2",
+        "CMAKE_CXX_FLAGS": "-mcpu=apple-m2"
+      }
+    },
+    {
+      "name": "m4-pro",
+      "inherits": "apple-metal",
+      "displayName": "Apple M4 Pro (Metal)",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS": "-mcpu=apple-m4",
+        "CMAKE_CXX_FLAGS": "-mcpu=apple-m4"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "m2-pro", "configurePreset": "m2-pro", "targets": ["sd-cli"] },
+    { "name": "m4-pro", "configurePreset": "m4-pro", "targets": ["sd-cli"] }
+  ]
+}
